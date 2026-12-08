@@ -1,6 +1,6 @@
 # ComfyUI-Toggle-Pass
 
-**v1.0.0** · [English](#english) | [中文](#中文)
+**v1.0.1** · [English](#english) | [中文](#中文)
 
 ---
 
@@ -223,6 +223,17 @@ with CFG > 1, wire a plain empty `CLIPTextEncode` into the negative input.
   (three training layouts that must match the LoRA) / `image_strength`, or FIBO's `negative_prompt`.
   For those, use the native encoders `TextEncodeMOSSImageEdit` / `TextEncodeFibo2` instead —
   they take AUTOGROW image inputs, so this node's output still plugs straight in.
+- **Text-to-image (no reference wired) now matches the official `CLIPTextEncode` path token for token.**
+  MOSS's tokenizer only falls back to the official t2i template
+  (`<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n thinking\n`) when **no** `llama_template`
+  is passed. Feeding it the edit-instruction template silently drops the ` thinking` block *and* adds a
+  "describe the input image…" system turn — so the conditioning stops matching the official template and the
+  render looks flat / plasticky. This node now skips the template when zero reference images are connected
+  and only switches to it once a reference is attached (edit behaviour unchanged).
+- **`负面词` (negative prompt)** — leave it empty to keep the old empty-text negative (existing workflows are
+  untouched). Both official MOSS templates always pair the positive with
+  `nsfw, worst quality, bad anatomy, watermark, jpeg artifact`; paste that in to align with official quality.
+  With CFG > 1 it really does participate in sampling.
 - Every model type only shows the parameters it actually uses — switching the dropdown hides the rest, so the node stays clean
 - When `匹配原图尺寸` = ON, uses the actual image size; when OFF, uses the 2.1 resolution parameters (or `输出宽度/高度` for other models)
 
@@ -330,7 +341,8 @@ a whole parameter set, `Sigma 曲线` only the noise trajectory.
 | Qwen-Image Layered (9 steps · CFG 2.5) | auto | euler | simple | 9 | 2.5 |
 | Qwen-Image Edit 2511 AIO (4 steps) | auto | euler_ancestral | beta | 4 | 1.0 |
 | FIBO 2.0 turbo (4 steps) | auto | euler | simple | 4 | 1.0 |
-| MOSS-Image (30 steps · CFG 4) | auto | euler | normal | 30 | 4.0 |
+| MOSS-Image · text-to-image (25 steps · CFG 2.5) | auto | er_sde | simple | 25 | 2.5 |
+| MOSS-Image · edit (30 steps · CFG 4) | auto | euler | normal | 30 | 4.0 |
 | Manual (off) | — | — | — | — | — |
 
 It **fills once, it does not lock**: touch any of those five parameters afterwards and the dropdown
@@ -740,7 +752,10 @@ No sketch figure leaked into either frame. What you give up by not using the nat
 negative with two separate nodes (the official template does exactly that). Writing `["node", 1]`
 throws `list index out of range`, and the error points at the sampler rather than at the encoder.
 
-Sampler presets: `MOSS-Image（30步·CFG4）` and `FIBO 2.0 turbo（4步）`.
+Sampler presets: `MOSS-Image 文生图（25步·CFG2.5）` / `MOSS-Image 编辑（30步·CFG4）` and `FIBO 2.0 turbo（4步）`.
+MOSS **t2i and edit are two different recipes** — the t2i one is 25 steps / CFG 2.5 / `er_sde` / `simple`,
+the edit one is 30 steps / CFG 4 / `euler` / `normal`. Running the edit recipe on a pure t2i job pushes
+the image hard and plasticky; that mismatch is a common source of "why does it look worse than the official one".
 
 ---
 
@@ -1183,6 +1198,15 @@ Toggle-Pass 系列节点——开关控制、图片加载/保存/预览、隐私
   但 MOSS 的 `edit_format`（三档训练格式，必须与 LoRA 配对）、`image_strength`，
   以及 FIBO 的 `negative_prompt` 本节点都不提供 —— 需要精确控制这三项时，
   请改用官方编码器 `TextEncodeMOSSImageEdit` / `TextEncodeFibo2`（它们是多图 AUTOGROW，本节点接哪个都能直接插）
+- **纯文生图（一张参考图都不接）现在与官方 `CLIPTextEncode` 逐 token 一致。**
+  MOSS 的 tokenizer 只在**不传** `llama_template` 时才会落回官方 t2i 模板
+  （`<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n thinking\n`）。
+  传了编辑指令模板会**静默丢掉 ` thinking` 块**，还多一段「描述输入图特征」的 system 轮 ——
+  conditioning 就此偏离官方模板，出图发糊、发胶。现在只要一张参考图都没接，本节点就不传模板；
+  接了参考图才切回编辑指令模板（编辑行为一行未改）。
+- **`负面词`** —— 留空 = 沿用原来的空文本负条件（旧工作流结果不变）。官方 MOSS 两套模板的正面
+  恒定配 `nsfw, worst quality, bad anatomy, watermark, jpeg artifact`；要贴官方观感就把它填进去，
+  CFG > 1 时它是真参与计算的。
 - 每个模型类型只显示自己需要的参数，切换下拉框即自动隐藏其余的
 - 「匹配原图尺寸」= ON 时，使用图片实际尺寸；= OFF 时，2.1 走分辨率参数组，其他模型仍用「输出宽度/高度」（旧行为不变）
 
@@ -1284,7 +1308,8 @@ sigma 表规则：逗号分隔、**严格递减**、**末值必须是 0**、`N` 
 | Qwen-Image Layered（9步·CFG2.5） | 自动 | euler | simple | 9 | 2.5 |
 | Qwen-Image Edit 2511 AIO（4步） | 自动 | euler_ancestral | beta | 4 | 1.0 |
 | FIBO 2.0 turbo（4步） | 自动 | euler | simple | 4 | 1.0 |
-| MOSS-Image（30步·CFG4） | 自动 | euler | normal | 30 | 4.0 |
+| MOSS-Image · 文生图（25步·CFG2.5） | 自动 | er_sde | simple | 25 | 2.5 |
+| MOSS-Image · 编辑（30步·CFG4） | 自动 | euler | normal | 30 | 4.0 |
 | 手动（不套用） | — | — | — | — | — |
 
 **语义是「一键填充」，不是「持续锁定」**：套完预设后你手动改这五项里的任何一个，
@@ -1665,7 +1690,10 @@ ai-toolkit 训练、base = `qwen_image_2`，`LoraLoaderModelOnly` 即可，纯 `
 （官方模板就是两个）。写成 `["节点", 1]` 会报 `list index out of range`，
 而且报错位置会指向采样器、不是编码器。
 
-采样器预设：`MOSS-Image（30步·CFG4）`、`FIBO 2.0 turbo（4步）`。
+采样器预设：`MOSS-Image 文生图（25步·CFG2.5）` / `MOSS-Image 编辑（30步·CFG4）`、`FIBO 2.0 turbo（4步）`。
+MOSS 的**文生图和编辑是两套配方**，别混用：文生图是 25 步 / CFG 2.5 / `er_sde` / `simple`，
+编辑是 30 步 / CFG 4 / `euler` / `normal`。拿编辑档去跑纯文生图，画面会被推得又硬又塑料 ——
+这就是「插件出图不如官方模板」的常见来源之一。
 
 ---
 
@@ -1900,6 +1928,27 @@ SaveLoadImage、ToggleLoadImage、TogglePreviewImage 三个节点均支持隐私
 ## 更新日志 / Changelog
 
 > 按时间记录**新增 / 变更的功能**，以及怎么用。
+
+### 2026-12-08 · `v1.0.1`
+
+- **🎯 修：`Ref Image Encode` 跑纯文生图时，文本条件与官方模板不一致（出图发糊 / 发胶）**
+  - 根因在 `comfy/text_encoders/moss_image.py` + `qwen35.py`：MOSS 的 tokenizer **只在不传
+    `llama_template` 时**才落回官方 t2i 模板
+    `<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n thinking\n`（并开启 thinking）。
+    本节点此前无条件传了编辑指令模板，于是 ① 不会有 ` thinking` 块，② 多一段
+    「Describe the key features of the input image…」的 system 轮。conditioning 就此偏离官方。
+  - 现在：**一张参考图都没接 → 不传模板**，走的正是官方 `CLIPTextEncode` 那条路；接了参考图才用
+    编辑指令模板。编辑链路一行未改，老工作流结果不变。
+  - 顺带确认 Qwen 2.1 分支本来就没传模板，是对的，没动。
+- **➕ `Ref Image Encode` 新增 `负面词`（追加在参数表末尾，旧工作流位置不错位）**
+  留空 = 原来的空文本负条件（**行为不变**）；填上就是真正的负面词。
+  官方 MOSS 两套模板恒定配 `nsfw, worst quality, bad anatomy, watermark, jpeg artifact`。
+- **🔀 采样预设把 MOSS 拆成两档**（原先只有编辑那档，拿它跑文生图会错档）
+  - 新增 `MOSS-Image 文生图（25步·CFG2.5）`：`er_sde` / `simple`，对齐官方 `image_moss_image_t2i`
+    （OpenMOSS 原始推荐其实是 50 步 / CFG 3 / euler，模板说明写明「想更接近官方就调这个」）
+  - 原 `MOSS-Image（30步·CFG4）` 改名 `MOSS-Image 编辑（30步·CFG4）`，来源是 `image_moss_image_edit`
+  - 旧名已进 `PRESET_ALIASES`，老存档加载时自动翻译，不会变空白
+- **🏷️ 版本 `v1.0.0` → `v1.0.1`**（纯修复，patch）
 
 ### 2026-11-07
 

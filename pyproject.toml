@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-toggle-pass"
-version = "1.0.0"
+version = "1.0.1"
 description = "Toggle-switch ComfyUI nodes: bypass any node without rewiring, multi-reference image editing, unified model loader, one-piece sampler with presets, and a built-in pose reference library."
 readme = "README.md"
 requires-python = ">=3.9"

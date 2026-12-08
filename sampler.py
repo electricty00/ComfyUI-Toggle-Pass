@@ -64,7 +64,8 @@ SCHEMA_SAMPLE = SIGMA_PRESETS["Qwen-Image-2.1 turbo 8步"]
 #   · Qwen-Image Layered    9 步 euler simple CFG 2.5   ← Qwen-image/image_qwen_layered
 #   · Qwen-Image Edit 2511  4 步 euler_ancestral beta   ← Qwen-image/qwen_Image-AIO-2511-*
 #   · FIBO 2.0 turbo        4 步 euler simple CFG 1    ← FIBO2-文生图+图编辑
-#   · MOSS-Image            30 步 euler normal CFG 4    ← image_moss_image_edit
+#   · MOSS-Image 文生图     25 步 er_sde simple CFG 2.5 ← image_moss_image_t2i
+#   · MOSS-Image 编辑       30 步 euler normal CFG 4    ← image_moss_image_edit
 #
 # 前端会读 /toggle_pass/sampler_presets 拿这张表（单一数据源，别在前端再抄一份）。
 # Python 本身**不套用**预设：它只是前端的一键填充，参数最终以 widget 上的值为准，
@@ -117,7 +118,16 @@ MODEL_PRESETS = {
         "scheme": SCHEME_AUTO, "sampler": "euler", "scheduler": "simple",
         "steps": 4, "cfg": 1.0,
     },
-    "MOSS-Image（30步·CFG4）": {
+    # ★ MOSS-Image 官方的「文生图」和「编辑」是两套配方，别混用（数字全部来自官方模板文件）：
+    #     文生图：25 步 / CFG 2.5 / er_sde / simple   ← image_moss_image_t2i（kijai PR 提速档；
+    #             OpenMOSS 原始推荐是 50 步 / CFG 3 / euler，模板说明里明写「想更接近官方就调这个」）
+    #     编辑：  30 步 / CFG 4   / euler  / normal   ← image_moss_image_edit
+    # 拿编辑档（CFG 4）去跑纯文生图，画面会被推得又硬又塑料 —— 这是「难看」的常见来源之一。
+    "MOSS-Image 文生图（25步·CFG2.5）": {
+        "scheme": SCHEME_AUTO, "sampler": "er_sde", "scheduler": "simple",
+        "steps": 25, "cfg": 2.5,
+    },
+    "MOSS-Image 编辑（30步·CFG4）": {
         "scheme": SCHEME_AUTO, "sampler": "euler", "scheduler": "normal",
         "steps": 30, "cfg": 4.0,
     },
@@ -135,6 +145,8 @@ PRESET_ALIASES = {
     "Z-Image turbo · 8步": "Z-Image turbo（8步）",
     "Layered · 9步": "Qwen-Image Layered（9步·CFG2.5）",
     "2511 AIO · 4步": "Qwen-Image Edit 2511 AIO（4步）",
+    # 12-08：MOSS 拆成「文生图 / 编辑」两档，老存档里的旧名要能翻译过去
+    "MOSS-Image（30步·CFG4）": "MOSS-Image 编辑（30步·CFG4）",
 }
 
 PRESET_LIST = [PRESET_NONE] + [k for k in MODEL_PRESETS if k != PRESET_NONE]

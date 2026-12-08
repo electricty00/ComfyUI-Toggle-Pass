@@ -251,6 +251,20 @@ def _empty_negative(clip):
     return clip.encode_from_tokens_scheduled(tokens)
 
 
+def _make_negative(clip, negative_prompt=""):
+    """负面条件：给了「负面词」就用它，没给就退回空文本。
+
+    ⚠️ 空文本的来历见 _empty_negative()：那是为了防「清零当负面导致花屏」的兜底，
+       不是官方做法。官方 MOSS 两套模板的负面恒定是
+       `nsfw, worst quality, bad anatomy, watermark, jpeg artifact`（CFG>1 时它真参与计算），
+       所以需要对齐官方观感时，把这句话填进「负面词」。
+    """
+    text = (negative_prompt or "").strip()
+    if not text:
+        return _empty_negative(clip)
+    return clip.encode_from_tokens_scheduled(clip.tokenize(text))
+
+
 # 模型类型改名兼容：老工作流里存的是旧字面量，后端收到旧值时归一化到新名字。
 # 前端 js/multi_ref_encode.js 里有一份同样的表（加载时直接把 widget 值改掉），
 # 这里再兜一层是为了「手工改 JSON / 第三方节点转存」也能走对分支。
@@ -339,16 +353,20 @@ class DynamicRefImageEncode:
 
     DESCRIPTION = (
         "一个 prompt + 最多 10 张参考图，输出 CONDITIONING + LATENT + NEGATIVE。"
-        "第三个输出 negative 是空文本负条件，直接接采样器「负面条件」即可，"
+        "第二个输出 negative 接采样器「负面条件」即可（内容由「负面词」决定），"
         "CFG 调多高都不会花屏（别再用 ConditioningZeroOut 清零正面当负面）。"
+        "★ 纯文生图（一张参考图都不接）：文本会自动走官方 CLIPTextEncode 那条通路，"
+        "与官方模板逐 token 一致；一旦接了参考图才切到编辑指令模板。"
         "MOSS-Image 与 FIBO 2.0 的 latent 与 Flux2 完全同族（128 通道 / 16x，都用 flux2-vae），"
-        "「模型类型」请直接选 Flux2。若需要 MOSS 的 edit_format（必须与编辑 LoRA 的训练格式配对）"
-        "或 image_strength、FIBO 的 negative_prompt，请改用官方编码器 "
-        "TextEncodeMOSSImageEdit / TextEncodeFibo2。"
+        "「模型类型」请直接选 Flux2。若需要 MOSS 的 edit_format 微调表现"
+        "（必须与编辑 LoRA 的训练格式配对）或 image_strength、FIBO 的 negative_prompt，"
+        "请改用官方编码器 TextEncodeMOSSImageEdit / TextEncodeFibo2。"
         "—— Krea 2：「模型类型」选 Krea2 就能做编辑（保身份 / 换姿势），不需要 krea2Edit 插件。"
         "参考图会先 fit 到出图网格再编码，并以 reference_latents_method=index 注入。"
         "⚠️ 顺序是硬约定：最后一个参考图 = 主体（姿势线稿放 image1、原照片放 image2），"
         "反过来会渲成线稿人偶。"
+        "「负面词」留空 = 空文本负条件（旧版行为）；对齐 MOSS 官方观感可填 "
+        "nsfw, worst quality, bad anatomy, watermark, jpeg artifact。"
     )
 
     @classmethod
@@ -387,6 +405,13 @@ class DynamicRefImageEncode:
                 "百万像素": ("FLOAT", {"default": 1.0, "min": 0.1, "max": 16.0, "step": 0.1}),
                 "倍数": ("INT", {"default": 32, "min": 32, "max": 128, "step": 16}),
                 "参考图分辨率": ("INT", {"default": 1024, "min": 0, "max": 4096, "step": 32}),
+                # ↓ 负面词：必须**追加在 optional 末尾**（同上，插中间会让旧工作流整体错位）。
+                #   空 = 沿用原来的空文本负条件，行为与旧版完全一致。
+                "负面词": ("STRING", {
+                    "multiline": True,
+                    "default": "",
+                    "placeholder": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+                }),
             },
         }
 
@@ -470,7 +495,7 @@ class DynamicRefImageEncode:
                vae=None, 模型类型="Flux2", 匹配原图尺寸="OFF",
                宽高比="1:1 (Square)", 百万像素=1.0, 倍数=32,
                输出宽度=1024, 输出高度=1024, 参考图分辨率=1024,
-               尺寸适配="参考图保比例", 图层数=3, **kwargs):
+               尺寸适配="参考图保比例", 图层数=3, 负面词="", **kwargs):
 
         n = max(1, min(10, int(num_images)))
         llama_template = self._get_system_prompt(instruction)
@@ -590,7 +615,20 @@ class DynamicRefImageEncode:
             )
         else:
             full_prompt = image_prompt + prompt
-            tokens = clip.tokenize(full_prompt, images=vl_images, llama_template=llama_template)
+            if not vl_images:
+                # ★ 纯文生图（一张参考图都没接）：**不传 llama_template**，让 tokenizer
+                #   走官方 CLIPTextEncode 用的默认模板。
+                #   原因（comfy/text_encoders/moss_image.py + qwen35.py）：
+                #   MOSS 的 tokenizer 只在 `llama_template is None` 时才切到官方 t2i 模板
+                #     <|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n thinking\n
+                #   并开启 thinking；一旦传了自定义模板，则
+                #     ① 不会追加 ` thinking` 块（qwen35.py 里那句 gate 在 llama_template is None）
+                #     ② 多出一段 system「Describe the key features of the input image…」
+                #   结果 conditioning 与官方 t2i 完全不同 —— 表现就是出图发糊、发胶。
+                #   接参考图时仍走编辑指令模板（那才是它该用的地方），行为不变。
+                tokens = clip.tokenize(full_prompt)
+            else:
+                tokens = clip.tokenize(full_prompt, images=vl_images, llama_template=llama_template)
         conditioning = clip.encode_from_tokens_scheduled(tokens)
 
         _warn_no_ref_capability(clip, len(ref_latents), "Ref Image Encode")
@@ -647,11 +685,12 @@ class DynamicRefImageEncode:
         else:
             latent_out = self._make_empty_latent(模型类型, final_w, final_h, 图层数)
 
-        # 第二/三个输出：空文本负条件 + 采样起点 latent。
+        # 第二/三个输出：负条件 + 采样起点 latent。
         # 顺序见 RETURN_NAMES —— negative 在前、latent 在后。
         # CFG=1.0 时负面不参与计算（等价于原来的 ConditioningZeroOut），
         # CFG>1 时它是唯一正确的接法。
-        return (conditioning, _empty_negative(clip), latent_out)
+        # 「负面词」留空 ⇒ 仍是空文本（旧版行为，不改变老工作流的结果）。
+        return (conditioning, _make_negative(clip, 负面词), latent_out)
 
 
 NODE_CLASS_MAPPINGS = {

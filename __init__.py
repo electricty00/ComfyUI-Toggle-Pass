@@ -4,7 +4,7 @@ Author: Clever
 """
 # 版本号：与 pyproject.toml 的 [project].version 保持一致。
 # ComfyUI-Manager / Comfy Registry 读 pyproject.toml；这里供运行时打印、方便看日志排查。
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 from .multi_ref_encode import NODE_CLASS_MAPPINGS as MULTI_REF_NODES, NODE_DISPLAY_NAME_MAPPINGS as MULTI_REF_NAMES
 from .unified_loader import NODE_CLASS_MAPPINGS as UNIFIED_NODES, NODE_DISPLAY_NAME_MAPPINGS as UNIFIED_NAMES
